@@ -1,24 +1,69 @@
-// Your bot's behaviour. Add commands here; grammY's docs (grammy.dev) cover
-// keyboards, sessions, files, inline queries and everything else.
 
-import { InlineKeyboard } from "grammy"
+const waitingForPassword = new Set();
+const authenticated = new Set();
+
+function userKey(ctx) {
+  return `${ctx.from.id}:${ctx.chat.id}`;
+}
+
+function isAuthorized(ctx) {
+  return authenticated.has(userKey(ctx));
+}
 
 export function registerCommands(bot) {
-  bot.command("start", (ctx) =>
-    ctx.reply(`Hi ${ctx.from?.first_name ?? "there"}. I am alive and hosted on FadeHost. Send /help to see what I can do.`, {
-      reply_markup: new InlineKeyboard().text("Ping me", "ping"),
-    }),
-  )
+  bot.command("start", async (ctx) => {
+    const key = userKey(ctx);
+    authenticated.delete(key);
+    waitingForPassword.add(key);
 
-  bot.command("help", (ctx) =>
-    ctx.reply(["Commands:", "/start  say hello", "/help   this list", "/ping   check I am awake", "/id     show chat and user ids", "", "Send me any text and I echo it back."].join("\n")),
-  )
+    await ctx.reply("🔐 أهلاً بك. أدخل كلمة المرور للمتابعة:");
+  });
 
-  bot.command("ping", (ctx) => ctx.reply("pong"))
+  bot.command("help", async (ctx) => {
+    if (!isAuthorized(ctx)) {
+      return ctx.reply("🔒 يجب تسجيل الدخول أولاً باستخدام /start");
+    }
 
-  bot.command("id", (ctx) => ctx.reply(`Chat id: ${ctx.chat.id}\nYour id: ${ctx.from?.id ?? "unknown"}`))
+    await ctx.reply(
+      "الأوامر المتاحة:\n/start - تسجيل الدخول\n/help - المساعدة\n/ping - اختبار الاتصال\n/id - رقم حسابك"
+    );
+  });
 
-  bot.callbackQuery("ping", (ctx) => ctx.answerCallbackQuery({ text: "pong" }))
+  bot.command("ping", async (ctx) => {
+    if (!isAuthorized(ctx)) {
+      return ctx.reply("🔒 سجّل الدخول أولاً.");
+    }
 
-  bot.on("message:text", (ctx) => ctx.reply(ctx.message.text))
+    await ctx.reply("Pong! البوت يعمل ✅");
+  });
+
+  bot.command("id", async (ctx) => {
+    if (!isAuthorized(ctx)) {
+      return ctx.reply("🔒 سجّل الدخول أولاً.");
+    }
+
+    await ctx.reply(`Telegram ID: ${ctx.from.id}`);
+  });
+
+  bot.on("message:text", async (ctx) => {
+    const key = userKey(ctx);
+
+    if (!waitingForPassword.has(key)) return;
+    if (ctx.message.text.startsWith("/")) return;
+
+    waitingForPassword.delete(key);
+
+    const password = process.env.BOT_PASSWORD;
+
+    if (!password) {
+      return ctx.reply("⚠️ كلمة المرور لم تُضبط على الخادم.");
+    }
+
+    if (ctx.message.text.trim() !== password) {
+      return ctx.reply("❌ كلمة المرور غير صحيحة. أرسل /start للمحاولة مجدداً.");
+    }
+
+    authenticated.add(key);
+    await ctx.reply("✅ تم تسجيل الدخول بنجاح. أرسل /help لعرض الأوامر.");
+  });
 }
